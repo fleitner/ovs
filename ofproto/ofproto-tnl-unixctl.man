@@ -27,6 +27,11 @@ to \fImac\fR.
 .IP "\fBtnl/arp/flush\fR"
 Flush ARP table.
 .
+.IP "\fBtnl/neigh/ageing [seconds]\fR"
+.IP "\fBtnl/arp/ageing [seconds]\fR"
+Changes the ageing time. If used without arguments, it prints
+the current ageing value.
+.
 .IP "\fBtnl/egress_port_range [num1] [num2]\fR"
 Set range for UDP source port used for UDP based Tunnels. For
 example VxLAN. If case of zero arguments this command prints
