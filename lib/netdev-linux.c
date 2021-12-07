@@ -78,7 +78,6 @@
 #include "timer.h"
 #include "unaligned.h"
 #include "openvswitch/vlog.h"
-#include "userspace-tso.h"
 #include "util.h"
 
 VLOG_DEFINE_THIS_MODULE(netdev_linux);
@@ -942,12 +941,11 @@ netdev_linux_construct(struct netdev *netdev_)
 
     /* The socket interface doesn't offer the option to enable only
      * csum offloading without TSO. */
-    if (userspace_tso_enabled()) {
-        netdev_->ol_flags |= NETDEV_OFFLOAD_TX_TCP_TSO;
-        netdev_->ol_flags |= NETDEV_OFFLOAD_TX_TCP_CSUM;
-        netdev_->ol_flags |= NETDEV_OFFLOAD_TX_UDP_CSUM;
-        netdev_->ol_flags |= NETDEV_OFFLOAD_TX_IPV4_CSUM;
-    }
+    netdev_->ol_flags |= NETDEV_OFFLOAD_TX_TCP_TSO;
+    netdev_->ol_flags |= NETDEV_OFFLOAD_TX_TCP_CSUM;
+    netdev_->ol_flags |= NETDEV_OFFLOAD_TX_UDP_CSUM;
+    netdev_->ol_flags |= NETDEV_OFFLOAD_TX_SCTP_CSUM;
+    netdev_->ol_flags |= NETDEV_OFFLOAD_TX_IPV4_CSUM;
 
     error = get_flags(&netdev->up, &netdev->ifi_flags);
     if (error == ENODEV) {
@@ -1017,19 +1015,12 @@ netdev_linux_construct_tap(struct netdev *netdev_)
         goto error_close;
     }
 
-    oflags = TUN_F_CSUM;
-    if (userspace_tso_enabled()) {
-        oflags |= (TUN_F_TSO4 | TUN_F_TSO6);
-    }
-
+    oflags = TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6;
     if (ioctl(netdev->tap_fd, TUNSETOFFLOAD, oflags) == 0) {
         netdev_->ol_flags |= (NETDEV_OFFLOAD_TX_IPV4_CSUM
                               | NETDEV_OFFLOAD_TX_TCP_CSUM
-                              | NETDEV_OFFLOAD_TX_UDP_CSUM);
-
-        if (userspace_tso_enabled()) {
-            netdev_->ol_flags |= NETDEV_OFFLOAD_TX_TCP_TSO;
-        }
+                              | NETDEV_OFFLOAD_TX_UDP_CSUM
+                              | NETDEV_OFFLOAD_TX_TCP_TSO);
     } else {
        VLOG_WARN("%s: Disabling hardware offloading: %s", name,
                  ovs_strerror(errno));
@@ -1122,9 +1113,8 @@ netdev_linux_rxq_construct(struct netdev_rxq *rxq_)
             goto error;
         }
 
-        if (userspace_tso_enabled()
-            && setsockopt(rx->fd, SOL_PACKET, PACKET_VNET_HDR, &val,
-                          sizeof val)) {
+        if (setsockopt(rx->fd, SOL_PACKET, PACKET_VNET_HDR, &val,
+                       sizeof val)) {
             error = errno;
             VLOG_ERR("%s: failed to enable vnet hdr in txq raw socket: %s",
                      netdev_get_name(netdev_), ovs_strerror(errno));
@@ -1229,12 +1219,12 @@ static int
 netdev_linux_batch_rxq_recv_sock(struct netdev_rxq_linux *rx, int mtu,
                                  struct dp_packet_batch *batch)
 {
-    int iovlen;
     size_t std_len;
     ssize_t retval;
-    int virtio_net_hdr_size;
-    struct iovec iovs[NETDEV_MAX_BURST][IOV_TSO_SIZE];
     struct cmsghdr *cmsg;
+    int iovlen = IOV_TSO_SIZE;
+    struct iovec iovs[NETDEV_MAX_BURST][IOV_TSO_SIZE];
+    int virtio_net_hdr_size = sizeof(struct virtio_net_hdr);
     union {
         struct cmsghdr cmsg;
         char buffer[CMSG_SPACE(sizeof(struct tpacket_auxdata))];
@@ -1243,17 +1233,6 @@ netdev_linux_batch_rxq_recv_sock(struct netdev_rxq_linux *rx, int mtu,
     struct dp_packet *buffers[NETDEV_MAX_BURST];
     int i;
 
-    if (userspace_tso_enabled()) {
-        /* Use the buffer from the allocated packet below to receive MTU
-         * sized packets and an aux_buf for extra TSO data. */
-        iovlen = IOV_TSO_SIZE;
-        virtio_net_hdr_size = sizeof(struct virtio_net_hdr);
-    } else {
-        /* Use only the buffer from the allocated packet. */
-        iovlen = IOV_STD_SIZE;
-        virtio_net_hdr_size = 0;
-    }
-
     /* The length here needs to be accounted in the same way when the
      * aux_buf is allocated so that it can be prepended to TSO buffer. */
     std_len = virtio_net_hdr_size + VLAN_ETH_HEADER_LEN + mtu;
@@ -1261,10 +1240,8 @@ netdev_linux_batch_rxq_recv_sock(struct netdev_rxq_linux *rx, int mtu,
         buffers[i] = dp_packet_new_with_headroom(std_len, DP_NETDEV_HEADROOM);
         iovs[i][IOV_PACKET].iov_base = dp_packet_data(buffers[i]);
         iovs[i][IOV_PACKET].iov_len = std_len;
-        if (iovlen == IOV_TSO_SIZE) {
-            iovs[i][IOV_AUXBUF].iov_base = dp_packet_data(rx->aux_bufs[i]);
-            iovs[i][IOV_AUXBUF].iov_len = dp_packet_tailroom(rx->aux_bufs[i]);
-        }
+        iovs[i][IOV_AUXBUF].iov_base = dp_packet_data(rx->aux_bufs[i]);
+        iovs[i][IOV_AUXBUF].iov_len = dp_packet_tailroom(rx->aux_bufs[i]);
 
         mmsgs[i].msg_hdr.msg_name = NULL;
         mmsgs[i].msg_hdr.msg_namelen = 0;
@@ -1332,21 +1309,19 @@ netdev_linux_batch_rxq_recv_sock(struct netdev_rxq_linux *rx, int mtu,
             pkt = buffers[i];
          }
 
-        if (virtio_net_hdr_size) {
-            int ret = netdev_linux_parse_vnet_hdr(pkt);
-            if (OVS_UNLIKELY(ret)) {
-                struct netdev *netdev_ = netdev_rxq_get_netdev(&rx->up);
-                struct netdev_linux *netdev = netdev_linux_cast(netdev_);
+        int ret = netdev_linux_parse_vnet_hdr(pkt);
+        if (OVS_UNLIKELY(ret)) {
+            struct netdev *netdev_ = netdev_rxq_get_netdev(&rx->up);
+            struct netdev_linux *netdev = netdev_linux_cast(netdev_);
 
-                /* Unexpected error situation: the virtio header is not present
-                 * or corrupted or contains unsupported features. Drop the packet
-                 * but continue in case next ones are correct. */
-                dp_packet_delete(pkt);
-                netdev->rx_dropped += 1;
-                VLOG_WARN_RL(&rl, "%s: Dropped packet: %s",
-                             netdev_get_name(netdev_), ovs_strerror(ret));
-                continue;
-            }
+            /* Unexpected error situation: the virtio header is not present
+             * or corrupted or contains unsupported features. Drop the packet
+             * but continue in case next ones are correct. */
+            dp_packet_delete(pkt);
+            netdev->rx_dropped += 1;
+            VLOG_WARN_RL(&rl, "%s: Dropped packet: %s",
+                         netdev_get_name(netdev_), ovs_strerror(ret));
+            continue;
         }
 
         for (cmsg = CMSG_FIRSTHDR(&mmsgs[i].msg_hdr); cmsg;
@@ -1394,19 +1369,10 @@ static int
 netdev_linux_batch_rxq_recv_tap(struct netdev_rxq_linux *rx, int mtu,
                                 struct dp_packet_batch *batch)
 {
+    int iovlen = IOV_TSO_SIZE;
     ssize_t retval;
     size_t std_len;
-    int iovlen;
     int i;
-
-    if (userspace_tso_enabled()) {
-        /* Use the buffer from the allocated packet below to receive MTU
-         * sized packets and an aux_buf for extra TSO data. */
-        iovlen = IOV_TSO_SIZE;
-    } else {
-        /* Use only the buffer from the allocated packet. */
-        iovlen = IOV_STD_SIZE;
-    }
 
     /* The length here needs to be accounted in the same way when the
      * aux_buf is allocated so that it can be prepended to TSO buffer. */
@@ -1420,10 +1386,8 @@ netdev_linux_batch_rxq_recv_tap(struct netdev_rxq_linux *rx, int mtu,
         buffer = dp_packet_new_with_headroom(std_len, DP_NETDEV_HEADROOM);
         iov[IOV_PACKET].iov_base = dp_packet_data(buffer);
         iov[IOV_PACKET].iov_len = std_len;
-        if (iovlen == IOV_TSO_SIZE) {
-            iov[IOV_AUXBUF].iov_base = dp_packet_data(rx->aux_bufs[i]);
-            iov[IOV_AUXBUF].iov_len = dp_packet_tailroom(rx->aux_bufs[i]);
-        }
+        iov[IOV_AUXBUF].iov_base = dp_packet_data(rx->aux_bufs[i]);
+        iov[IOV_AUXBUF].iov_len = dp_packet_tailroom(rx->aux_bufs[i]);
 
         do {
             retval = readv(rx->fd, iov, iovlen);
@@ -1487,21 +1451,19 @@ netdev_linux_rxq_recv(struct netdev_rxq *rxq_, struct dp_packet_batch *batch,
         mtu = ETH_PAYLOAD_MAX;
     }
 
-    if (userspace_tso_enabled()) {
-        /* Allocate TSO packets. The packet has enough headroom to store
-         * a full non-TSO packet. When a TSO packet is received, the data
-         * from non-TSO buffer (std_len) is prepended to the TSO packet
-         * (aux_buf). */
-        size_t std_len = sizeof(struct virtio_net_hdr) + VLAN_ETH_HEADER_LEN
-                         + DP_NETDEV_HEADROOM + mtu;
-        size_t data_len = LINUX_RXQ_TSO_MAX_LEN - std_len;
-        for (int i = 0; i < NETDEV_MAX_BURST; i++) {
-            if (rx->aux_bufs[i]) {
-                continue;
-            }
-
-            rx->aux_bufs[i] = dp_packet_new_with_headroom(data_len, std_len);
+    /* Allocate TSO packets. The packet has enough headroom to store
+     * a full non-TSO packet. When a TSO packet is received, the data
+     * from non-TSO buffer (std_len) is prepended to the TSO packet
+     * (aux_buf). */
+    size_t std_len = sizeof(struct virtio_net_hdr) + VLAN_ETH_HEADER_LEN
+                     + DP_NETDEV_HEADROOM + mtu;
+    size_t data_len = LINUX_RXQ_TSO_MAX_LEN - std_len;
+    for (int i = 0; i < NETDEV_MAX_BURST; i++) {
+        if (rx->aux_bufs[i]) {
+            continue;
         }
+
+        rx->aux_bufs[i] = dp_packet_new_with_headroom(data_len, std_len);
     }
 
     dp_packet_batch_init(batch);
@@ -1550,7 +1512,7 @@ netdev_linux_rxq_drain(struct netdev_rxq *rxq_)
 
 static int
 netdev_linux_sock_batch_send(struct netdev *netdev_, int sock, int ifindex,
-                             bool tso, int mtu, struct dp_packet_batch *batch)
+                             int mtu, struct dp_packet_batch *batch)
 {
     struct netdev_linux *netdev = netdev_linux_cast(netdev_);
     const size_t size = dp_packet_batch_size(batch);
@@ -1563,17 +1525,13 @@ netdev_linux_sock_batch_send(struct netdev *netdev_, int sock, int ifindex,
     struct iovec *iov = xmalloc(sizeof(*iov) * size);
     struct dp_packet *packet;
     int cnt = 0;
+    int ret;
 
     DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
-        if (tso) {
-            int ret = netdev_linux_prepend_vnet_hdr(packet, mtu);
-
-            if (OVS_UNLIKELY(ret)) {
-                netdev->tx_dropped += 1;
-                VLOG_WARN_RL(&rl, "%s: Packet dropped. %s",
-                             netdev_get_name(netdev_), ovs_strerror(ret));
-                continue;
-            }
+        ret = netdev_linux_prepend_vnet_hdr(packet, mtu);
+        if (OVS_UNLIKELY(ret)) {
+            netdev->tx_dropped += 1;
+            continue;
         }
 
         iov[cnt].iov_base = dp_packet_data(packet);
@@ -1738,15 +1696,11 @@ netdev_linux_send(struct netdev *netdev_, int qid OVS_UNUSED,
                   struct dp_packet_batch *batch,
                   bool concurrent_txq OVS_UNUSED)
 {
-    bool tso = userspace_tso_enabled();
     int mtu = ETH_PAYLOAD_MAX;
     int error = 0;
     int sock = 0;
 
-    if (tso) {
-        netdev_linux_get_mtu__(netdev_linux_cast(netdev_), &mtu);
-    }
-
+    netdev_linux_get_mtu__(netdev_linux_cast(netdev_), &mtu);
     if (!is_tap_netdev(netdev_)) {
         if (netdev_linux_netnsid_is_remote(netdev_linux_cast(netdev_))) {
             error = EOPNOTSUPP;
@@ -1765,7 +1719,7 @@ netdev_linux_send(struct netdev *netdev_, int qid OVS_UNUSED,
             goto free_batch;
         }
 
-        error = netdev_linux_sock_batch_send(netdev_, sock, ifindex, tso, mtu,
+        error = netdev_linux_sock_batch_send(netdev_, sock, ifindex, mtu,
                                              batch);
     } else {
         error = netdev_linux_tap_batch_send(netdev_, mtu, batch);
@@ -6559,7 +6513,7 @@ af_packet_sock(void)
             if (error) {
                 close(sock);
                 sock = -error;
-            } else if (userspace_tso_enabled()) {
+            } else {
                 int val = 1;
                 error = setsockopt(sock, SOL_PACKET, PACKET_VNET_HDR, &val,
                                    sizeof val);
@@ -6615,13 +6569,6 @@ netdev_linux_parse_vnet_hdr(struct dp_packet *b)
     switch (vnet->gso_type) {
     case VIRTIO_NET_HDR_GSO_TCPV4:
     case VIRTIO_NET_HDR_GSO_TCPV6:
-        if (OVS_UNLIKELY(!userspace_tso_enabled())) {
-            VLOG_WARN_RL(&rl, "Received an unsupported packet with TSO "
-                         "enabled.");
-            ret = ENOTSUP;
-            break;
-        }
-
         /* The packet has offloaded TCP segmentation. */
         dp_packet_set_tso_segsz(b, vnet->gso_size);
         dp_packet_ol_set_tcp_seg(b);

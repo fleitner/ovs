@@ -56,7 +56,6 @@
 #include "svec.h"
 #include "openvswitch/vlog.h"
 #include "flow.h"
-#include "userspace-tso.h"
 #include "util.h"
 #ifdef __linux__
 #include "tc.h"
@@ -887,8 +886,7 @@ netdev_send(struct netdev *netdev, int qid, struct dp_packet_batch *batch,
     struct dp_packet *packet;
     int error;
 
-    if (userspace_tso_enabled() &&
-        !(netdev_flags & NETDEV_OFFLOAD_TX_TCP_TSO)) {
+    if (!(netdev_flags & NETDEV_OFFLOAD_TX_TCP_TSO)) {
         DP_PACKET_BATCH_FOR_EACH(i, packet, batch) {
             if (dp_packet_ol_tcp_seg(packet)) {
                 return netdev_send_tso(netdev, qid, batch, concurrent_txq);
