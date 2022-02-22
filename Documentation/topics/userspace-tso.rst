@@ -27,8 +27,6 @@
 Userspace Datapath - TSO
 ========================
 
-**Note:** This feature is considered experimental.
-
 TCP Segmentation Offload (TSO) enables a network stack to delegate segmentation
 of an oversized TCP segment to the underlying physical NIC. Offload of frame
 segmentation achieves computational savings in the core, freeing up CPU cycles
@@ -50,16 +48,6 @@ __ https://doc.dpdk.org/guides-21.11/nics/overview.html
 
 Enabling TSO
 ~~~~~~~~~~~~
-
-The TSO support may be enabled via a global config value
-``userspace-tso-enable``.  Setting this to ``true`` enables TSO support for
-all ports.::
-
-    $ ovs-vsctl set Open_vSwitch . other_config:userspace-tso-enable=true
-
-The default value is ``false``.
-
-Changing ``userspace-tso-enable`` requires restarting the daemon.
 
 When using :doc:`vHost User ports <dpdk/vhost-user>`, TSO may be enabled
 as follows.

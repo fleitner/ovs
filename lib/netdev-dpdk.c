@@ -65,7 +65,6 @@
 #include "timeval.h"
 #include "unaligned.h"
 #include "unixctl.h"
-#include "userspace-tso.h"
 #include "util.h"
 #include "uuid.h"
 
@@ -1181,14 +1180,10 @@ dpdk_eth_dev_init(struct netdev_dpdk *dev)
         dev->hw_ol_features &= ~NETDEV_TX_SCTP_CKSUM_OFFLOAD;
     }
 
-    dev->hw_ol_features &= ~NETDEV_TX_TSO_OFFLOAD;
-    if (userspace_tso_enabled()) {
-        if (info.tx_offload_capa & DEV_TX_OFFLOAD_TCP_TSO) {
-            dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
-        } else {
-            VLOG_WARN("%s: Tx TSO offload is not supported.",
-                      netdev_get_name(&dev->up));
-        }
+    if (info.tx_offload_capa & DEV_TX_OFFLOAD_TCP_TSO) {
+        dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
+    } else {
+        dev->hw_ol_features &= ~NETDEV_TX_TSO_OFFLOAD;
     }
 
     n_rxq = MIN(info.max_rx_queues, dev->up.n_rxq);
@@ -1402,16 +1397,13 @@ netdev_dpdk_vhost_construct(struct netdev *netdev)
         goto out;
     }
 
-    if (!userspace_tso_enabled()) {
-        err = rte_vhost_driver_disable_features(dev->vhost_id,
-                                    1ULL << VIRTIO_NET_F_HOST_TSO4
-                                    | 1ULL << VIRTIO_NET_F_HOST_TSO6
-                                    | 1ULL << VIRTIO_NET_F_CSUM);
-        if (err) {
-            VLOG_ERR("rte_vhost_driver_disable_features failed for vhost user "
-                     "port: %s\n", name);
-            goto out;
-        }
+    uint64_t vhost_unsup_flags = 1ULL << VIRTIO_NET_F_HOST_ECN
+                                 | 1ULL << VIRTIO_NET_F_HOST_UFO;
+    err = rte_vhost_driver_disable_features(dev->vhost_id, vhost_unsup_flags);
+    if (err) {
+        VLOG_ERR("rte_vhost_driver_disable_features failed for vhost user "
+                 "port: %s\n", name);
+        goto out;
     }
 
     err = rte_vhost_driver_start(dev->vhost_id);
@@ -5102,11 +5094,6 @@ dpdk_vhost_reconfigure_helper(struct netdev_dpdk *dev)
         dev->tx_q[0].map = 0;
     }
 
-    if (userspace_tso_enabled()) {
-        dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
-        VLOG_DBG("%s: TSO enabled on vhost port", netdev_get_name(&dev->up));
-    }
-
     netdev_dpdk_remap_txqs(dev);
 
     err = netdev_dpdk_mempool_configure(dev);
@@ -5173,9 +5160,7 @@ netdev_dpdk_vhost_client_reconfigure(struct netdev *netdev)
         }
 
         /* Enable External Buffers if TCP Segmentation Offload is enabled. */
-        if (userspace_tso_enabled()) {
-            vhost_flags |= RTE_VHOST_USER_EXTBUF_SUPPORT;
-        }
+        vhost_flags |= RTE_VHOST_USER_EXTBUF_SUPPORT;
 
         err = rte_vhost_driver_register(dev->vhost_id, vhost_flags);
         if (err) {
@@ -5198,24 +5183,12 @@ netdev_dpdk_vhost_client_reconfigure(struct netdev *netdev)
             goto unlock;
         }
 
-        vhost_unsup_flags = 1ULL << VIRTIO_NET_F_HOST_ECN
-                            | 1ULL << VIRTIO_NET_F_HOST_UFO;
-
         dev->hw_ol_features |= NETDEV_TX_IPV4_CKSUM_OFFLOAD;
         dev->hw_ol_features |= NETDEV_TX_TCP_CKSUM_OFFLOAD;
         dev->hw_ol_features |= NETDEV_TX_UDP_CKSUM_OFFLOAD;
-        dev->hw_ol_features |= NETDEV_TX_SCTP_CKSUM_OFFLOAD;
-
-        if (userspace_tso_enabled()) {
-            dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
-            VLOG_DBG("%s: TSO enabled on vhost port",
-                     netdev_get_name(&dev->up));
-        } else {
-           vhost_unsup_flags = 1ULL << VIRTIO_NET_F_CSUM;
-            vhost_unsup_flags = 1ULL << VIRTIO_NET_F_HOST_TSO4
-                                | 1ULL << VIRTIO_NET_F_HOST_TSO6;
-        }
-
+        dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
+        vhost_unsup_flags = 1ULL << VIRTIO_NET_F_HOST_ECN
+                            | 1ULL << VIRTIO_NET_F_HOST_UFO;
         err = rte_vhost_driver_disable_features(dev->vhost_id,
                                                 vhost_unsup_flags);
         if (err) {
