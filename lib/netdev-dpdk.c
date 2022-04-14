@@ -2915,6 +2915,8 @@ netdev_dpdk_send__(struct netdev_dpdk *dev, int qid,
                    struct dp_packet_batch *batch,
                    bool concurrent_txq)
 {
+    bool need_copy;
+
     if (OVS_UNLIKELY(!(dev->flags & NETDEV_UP))) {
         dp_packet_delete_batch(batch, true);
         return;
@@ -2925,7 +2927,15 @@ netdev_dpdk_send__(struct netdev_dpdk *dev, int qid,
         rte_spinlock_lock(&dev->tx_q[qid].tx_lock);
     }
 
-    if (OVS_UNLIKELY(batch->packets[0]->source != DPBUF_DPDK)) {
+    need_copy = false;
+    for (size_t i = 0; i < batch->count; i++ ) {
+        if (batch->packets[i]->source != DPBUF_DPDK) {
+            need_copy = true;
+            break;
+        }
+    }
+
+    if (OVS_UNLIKELY(need_copy)) {
         struct netdev *netdev = &dev->up;
 
         dpdk_do_tx_copy(netdev, qid, batch);
