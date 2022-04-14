@@ -2873,8 +2873,10 @@ dpdk_do_tx_copy(struct netdev *netdev, int qid, struct dp_packet_batch *batch)
 
     if (OVS_LIKELY(txcnt)) {
         if (dev->type == DPDK_DEV_VHOST) {
+            txcnt = netdev_dpdk_prep_ol_batch(dev, pkts, txcnt);
             __netdev_dpdk_vhost_send(netdev, qid, pkts, txcnt);
         } else {
+            txcnt = netdev_dpdk_prep_ol_batch(dev, pkts, txcnt);
             tx_failure += netdev_dpdk_eth_tx_burst(dev, qid,
                                                    (struct rte_mbuf **)pkts,
                                                    txcnt);
