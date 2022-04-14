@@ -1162,29 +1162,10 @@ dpdk_eth_dev_init(struct netdev_dpdk *dev)
         dev->hw_ol_features &= ~NETDEV_TX_IPV4_CKSUM_OFFLOAD;
     }
 
-    if (info.tx_offload_capa & DEV_TX_OFFLOAD_TCP_CKSUM) {
-        dev->hw_ol_features |= NETDEV_TX_TCP_CKSUM_OFFLOAD;
-    } else {
         dev->hw_ol_features &= ~NETDEV_TX_TCP_CKSUM_OFFLOAD;
-    }
-
-    if (info.tx_offload_capa & DEV_TX_OFFLOAD_UDP_CKSUM) {
-        dev->hw_ol_features |= NETDEV_TX_UDP_CKSUM_OFFLOAD;
-    } else {
         dev->hw_ol_features &= ~NETDEV_TX_UDP_CKSUM_OFFLOAD;
-    }
-
-    if (info.tx_offload_capa & DEV_TX_OFFLOAD_SCTP_CKSUM) {
-        dev->hw_ol_features |= NETDEV_TX_SCTP_CKSUM_OFFLOAD;
-    } else {
         dev->hw_ol_features &= ~NETDEV_TX_SCTP_CKSUM_OFFLOAD;
-    }
-
-    if (info.tx_offload_capa & DEV_TX_OFFLOAD_TCP_TSO) {
-        dev->hw_ol_features |= NETDEV_TX_TSO_OFFLOAD;
-    } else {
         dev->hw_ol_features &= ~NETDEV_TX_TSO_OFFLOAD;
-    }
 
     n_rxq = MIN(info.max_rx_queues, dev->up.n_rxq);
     n_txq = MIN(info.max_tx_queues, dev->up.n_txq);
