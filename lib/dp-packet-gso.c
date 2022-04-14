@@ -53,9 +53,11 @@ dp_packet_gso_seg_new(const struct dp_packet *p, size_t hdr_len,
     *dp_packet_flow_mark_ptr(seg) = *dp_packet_flow_mark_ptr(p);
 
     /* The segment should inherit all the offloading flags from the
-     * original packet, except for the TCP segmentation flag. */
-    *dp_packet_ol_flags_ptr(seg) =  *dp_packet_ol_flags_ptr(p);
-    dp_packet_ol_reset_tcp_seg(seg);
+     * original packet, except for the TCP segmentation, external
+     * buffer and indirect buffer flags. */
+    *dp_packet_ol_flags_ptr(seg) =  *dp_packet_ol_flags_ptr(p)
+        & ~(DP_PACKET_OL_TX_TCP_SEG | DP_PACKET_OL_EXTERNAL
+            | DP_PACKET_OL_INDIRECT);
 
     return seg;
 }
