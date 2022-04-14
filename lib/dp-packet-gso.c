@@ -22,6 +22,9 @@
 #include "dp-packet.h"
 #include "dp-packet-gso.h"
 #include "netdev-provider.h"
+#include "openvswitch/vlog.h"
+
+VLOG_DEFINE_THIS_MODULE(dp_packet_gso);
 
 COVERAGE_DEFINE(soft_seg_good);
 
@@ -91,21 +94,31 @@ dp_packet_gso(struct dp_packet *p, struct dp_packet_batch *batches,
     struct tcp_header *tcp_hdr;
     struct ip_header *ip_hdr;
     struct dp_packet *seg;
+    uint16_t tcp_offset;
+    uint16_t tso_segsz;
     uint32_t tcp_seq;
     uint16_t ip_id;
     int hdr_len;
 
+
+    tso_segsz = dp_packet_get_tso_segsz(p);
+    if (!tso_segsz) {
+        VLOG_WARN("GSO packet with len %d with no segment size.",
+                  dp_packet_size(p));
+        return;
+    }
+
     tcp_hdr = dp_packet_l4(p);
+    tcp_offset = TCP_OFFSET(tcp_hdr->tcp_ctl);
     tcp_seq = ntohl(get_16aligned_be32(&tcp_hdr->tcp_seq));
     hdr_len = ((char *)dp_packet_l4(p) - (char *)dp_packet_eth(p))
-              + TCP_OFFSET(tcp_hdr->tcp_ctl) * 4;
+              + tcp_offset * 4;
     ip_id = 0;
     if (dp_packet_ol_tx_ipv4(p)) {
         ip_hdr = dp_packet_l3(p);
         ip_id = ntohs(ip_hdr->ip_id);
     }
 
-    uint16_t tso_segsz = dp_packet_get_tso_segsz(p);
     const char *data_tail = (char *) dp_packet_tail(p)
                             - dp_packet_l2_pad_size(p);
     const char *data_pos = dp_packet_get_tcp_payload(p);
@@ -123,25 +136,27 @@ dp_packet_gso(struct dp_packet *p, struct dp_packet_batch *batches,
         /* Update L3 header. */
         if (dp_packet_ol_tx_ipv4(seg)) {
             ip_hdr = dp_packet_l3(seg);
-            ip_hdr->ip_tot_len = htons(seg_len);
+            ip_hdr->ip_tot_len = htons(sizeof *ip_hdr + dp_packet_l4_size(seg));
             ip_hdr->ip_id = htons(ip_id);
             ip_hdr->ip_csum = 0;
             ip_id++;
         } else {
             struct ovs_16aligned_ip6_hdr *ip6_hdr = dp_packet_l3(seg);
 
-            ip6_hdr->ip6_ctlun.ip6_un1.ip6_un1_plen = htons(seg_len);
+            /* FIXME: include L3 header len? */
+            ip6_hdr->ip6_ctlun.ip6_un1.ip6_un1_plen = htons(sizeof *ip_hdr
+                                                + dp_packet_l4_size(seg));
         }
 
         /* Update L4 header. */
         tcp_hdr = dp_packet_l4(seg);
         put_16aligned_be32(&tcp_hdr->tcp_seq, htonl(tcp_seq));
-        tcp_seq += dp_packet_l4_size(seg) + TCP_OFFSET(tcp_hdr->tcp_ctl) * 4;
+        tcp_seq += seg_len;
         if (OVS_LIKELY(i < (n_segs - 1))) {
             /* Reset flags PUSH and FIN unless it is the last segment. */
             uint16_t tcp_flags = TCP_FLAGS(tcp_hdr->tcp_ctl)
                                  & ~(TCP_PSH|TCP_FIN);
-            tcp_hdr->tcp_ctl = TCP_CTL(tcp_flags, 5);
+            tcp_hdr->tcp_ctl = TCP_CTL(tcp_flags, tcp_offset);
         }
 
         if (dp_packet_batch_is_full(&batches[*batch_pos])) {
