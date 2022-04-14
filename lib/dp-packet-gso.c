@@ -74,6 +74,7 @@ dp_packet_gso_nr_segs(struct dp_packet *p)
     const char *data_pos;
     int n_segs;
 
+    ovs_assert(segsz != 0);
     data_pos = dp_packet_get_tcp_payload(p);
     data_tail = (char *) dp_packet_tail(p) - dp_packet_l2_pad_size(p);
     data_pos = dp_packet_get_tcp_payload(p);
