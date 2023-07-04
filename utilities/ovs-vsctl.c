@@ -25,9 +25,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sysexits.h>
 #include <unistd.h>
-
 #include "db-ctl-base.h"
 
 #include "command-line.h"
@@ -58,7 +56,13 @@
 VLOG_DEFINE_THIS_MODULE(vsctl);
 
 /* Post OVSDB reload error reported. */
+#ifdef _WIN32
+#include <WinError.h>
+#define EXIT_POSTDB_ERROR ERROR_BAD_ARGUMENTS
+#else
+#include <sysexits.h>
 #define EXIT_POSTDB_ERROR EX_DATAERR
+#endif
 
 struct vsctl_context;
 
