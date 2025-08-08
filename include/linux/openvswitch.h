@@ -763,6 +763,18 @@ struct ovs_action_trunc {
 };
 
 /**
+ * struct ovs_action_prp_add_trailer - %OVS_ACTION_ATTR_PRP_ADD_TRAILER action argument.
+ * @lan_id: LAN identifier (PRP_LAN_A or PRP_LAN_B).
+ * @sequence_nr: Sequence number for the PRP trailer.
+ *
+ * Adds a PRP (Parallel Redundancy Protocol) trailer to the packet.
+ */
+struct ovs_action_prp_add_trailer {
+	__be16 lan_id;     /* LAN identifier */
+	__be16 sequence_nr; /* PRP sequence number */
+};
+
+/**
  * struct ovs_action_push_mpls - %OVS_ACTION_ATTR_PUSH_MPLS action argument.
  * @mpls_lse: MPLS label stack entry to push.
  * @mpls_ethertype: Ethertype to set in the encapsulating ethernet frame.
@@ -1119,6 +1131,8 @@ enum ovs_action_attr {
 	OVS_ACTION_ATTR_DEC_TTL,      /* Nested OVS_DEC_TTL_ATTR_*. */
 	OVS_ACTION_ATTR_DROP,         /* u32 xlate_error. */
 	OVS_ACTION_ATTR_PSAMPLE,      /* Nested OVS_PSAMPLE_ATTR_*. */
+	OVS_ACTION_ATTR_PRP_ADD_TRAILER,    /* struct ovs_action_prp_add_trailer. */
+	OVS_ACTION_ATTR_PRP_REMOVE_TRAILER, /* No argument. */
 
 #ifndef __KERNEL__
 	OVS_ACTION_ATTR_TUNNEL_PUSH,   /* struct ovs_action_push_tnl*/

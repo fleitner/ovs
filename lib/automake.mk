@@ -143,6 +143,8 @@ lib_libopenvswitch_la_SOURCES = \
 	lib/dpif-netdev-private.h \
 	lib/dpif-netdev-perf.c \
 	lib/dpif-netdev-perf.h \
+	lib/dpif-netdev-prp.c \
+	lib/dpif-netdev-prp.h \
 	lib/dpif-provider.h \
 	lib/dpif.c \
 	lib/dpif.h \
@@ -307,6 +309,10 @@ lib_libopenvswitch_la_SOURCES = \
 	lib/packets.h \
 	lib/pcap-file.c \
 	lib/pcap-file.h \
+	lib/prp.c \
+	lib/prp.h \
+	lib/prp-dpdk.c \
+	lib/prp-dpdk.h \
 	lib/perf-counter.h \
 	lib/perf-counter.c \
 	lib/stopwatch.h \

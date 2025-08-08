@@ -28,6 +28,7 @@
 
 #include "coverage.h"
 #include "dp-packet.h"
+#include "prp.h"
 #include "dpif.h"
 #include "netlink.h"
 #include "odp-netlink.h"
@@ -855,6 +856,8 @@ requires_datapath_assistance(const struct nlattr *a)
     case OVS_ACTION_ATTR_ADD_MPLS:
     case OVS_ACTION_ATTR_DEC_TTL:
     case OVS_ACTION_ATTR_DROP:
+    case OVS_ACTION_ATTR_PRP_ADD_TRAILER:
+    case OVS_ACTION_ATTR_PRP_REMOVE_TRAILER:
         return false;
 
     case OVS_ACTION_ATTR_SAMPLE: {
@@ -920,6 +923,29 @@ action_set_masked(struct dp_packet_batch *batch, const struct nlattr *a)
     }
 }
 
+static void
+action_prp_add_trailer(struct dp_packet_batch *batch, const struct nlattr *a)
+{
+    const struct ovs_action_prp_add_trailer *prp = nl_attr_get(a);
+    struct dp_packet *packet;
+
+    DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
+        prp_add_trailer(packet, ntohs(prp->lan_id), ntohs(prp->sequence_nr));
+    }
+}
+
+static void
+action_prp_remove_trailer(struct dp_packet_batch *batch,
+                          const struct nlattr *a OVS_UNUSED)
+{
+    struct dp_packet *packet;
+    struct prp_rct rct;
+
+    DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
+        prp_remove_trailer(packet, &rct);
+    }
+}
+
 /* Implementation of the scalar actions impl init function. Build up the
  * array of func ptrs here. */
 int
@@ -930,6 +956,8 @@ odp_action_scalar_init(struct odp_execute_action_impl *self)
     self->funcs[OVS_ACTION_ATTR_POP_VLAN] = action_pop_vlan;
     self->funcs[OVS_ACTION_ATTR_PUSH_VLAN] = action_push_vlan;
     self->funcs[OVS_ACTION_ATTR_SET_MASKED] = action_set_masked;
+    self->funcs[OVS_ACTION_ATTR_PRP_ADD_TRAILER] = action_prp_add_trailer;
+    self->funcs[OVS_ACTION_ATTR_PRP_REMOVE_TRAILER] = action_prp_remove_trailer;
 
     return 0;
 }
@@ -1273,6 +1301,8 @@ odp_execute_actions(void *dp, struct dp_packet_batch *batch, bool steal,
         case OVS_ACTION_ATTR_POP_VLAN:
         case OVS_ACTION_ATTR_PUSH_VLAN:
         case OVS_ACTION_ATTR_SET_MASKED:
+        case OVS_ACTION_ATTR_PRP_ADD_TRAILER:
+        case OVS_ACTION_ATTR_PRP_REMOVE_TRAILER:
             OVS_NOT_REACHED();
         }
 

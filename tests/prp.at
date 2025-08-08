@@ -1,0 +1,70 @@
+AT_BANNER([PRP (Parallel Redundancy Protocol)])
+
+AT_SETUP([PRP trailer addition and removal])
+AT_KEYWORDS([prp])
+AT_CHECK([ovs-ofctl --version], [0], [ignore])
+
+# Create a bridge with PRP-enabled ports
+OVS_VSWITCHD_START([add-br br0 \
+                   -- add-port br0 p1 \
+                   -- set port p1 prp_enabled=true prp_lan_id=LAN_A \
+                   -- add-port br0 p2 \
+                   -- set port p2 prp_enabled=true prp_lan_id=LAN_B])
+
+# Test PRP trailer addition
+AT_CHECK([ovs-ofctl add-flow br0 'in_port=1,actions=add_prp_trailer(LAN_A,1234),output:2'])
+
+# Test PRP trailer removal  
+AT_CHECK([ovs-ofctl add-flow br0 'in_port=2,actions=remove_prp_trailer,output:1'])
+
+# Verify flows were added
+AT_CHECK([ovs-ofctl dump-flows br0], [0], [stdout])
+AT_CHECK([grep add_prp_trailer stdout], [0], [ignore])
+AT_CHECK([grep remove_prp_trailer stdout], [0], [ignore])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([PRP configuration])
+AT_KEYWORDS([prp])
+
+OVS_VSWITCHD_START
+
+# Add PRP-enabled ports
+AT_CHECK([ovs-vsctl add-port br0 prp1 \
+                  -- set port prp1 prp_enabled=true prp_lan_id=LAN_A prp_partner_port=prp2 \
+                  -- add-port br0 prp2 \
+                  -- set port prp2 prp_enabled=true prp_lan_id=LAN_B prp_partner_port=prp1])
+
+# Verify PRP configuration
+AT_CHECK([ovs-vsctl get port prp1 prp_enabled], [0], [true
+])
+AT_CHECK([ovs-vsctl get port prp1 prp_lan_id], [0], [LAN_A
+])
+AT_CHECK([ovs-vsctl get port prp1 prp_partner_port], [0], [prp2
+])
+
+# Test supervision interval configuration
+AT_CHECK([ovs-vsctl set port prp1 prp_supervision_interval=5000])
+AT_CHECK([ovs-vsctl get port prp1 prp_supervision_interval], [0], [5000
+])
+
+# Test discard table size configuration
+AT_CHECK([ovs-vsctl set port prp1 prp_discard_table_size=1024])
+AT_CHECK([ovs-vsctl get port prp1 prp_discard_table_size], [0], [1024
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([PRP statistics])
+AT_KEYWORDS([prp])
+
+OVS_VSWITCHD_START([add-port br0 prp1 \
+                   -- set port prp1 prp_enabled=true prp_lan_id=LAN_A])
+
+# Check that PRP statistics are available
+AT_CHECK([ovs-vsctl get port prp1 prp_statistics], [0], [ignore])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP

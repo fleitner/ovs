@@ -219,6 +219,31 @@
          "ephemeral": true},
        "protected": {
          "type": "boolean"},
+       "prp_enabled": {
+         "type": "boolean"},
+       "prp_lan_id": {
+         "type": {"key": {"type": "string",
+           "enum": ["set", ["LAN_A", "LAN_B"]]},
+         "min": 0, "max": 1}},
+       "prp_partner_port": {
+         "type": {"key": {"type": "string"},
+                  "min": 0, "max": 1}},
+       "prp_supervision_enabled": {
+         "type": "boolean"},
+       "prp_supervision_interval": {
+         "type": {"key": {"type": "integer",
+                          "minInteger": 1000,
+                          "maxInteger": 60000},
+                  "min": 0, "max": 1}},
+       "prp_discard_table_size": {
+         "type": {"key": {"type": "integer",
+                          "minInteger": 128,
+                          "maxInteger": 8192},
+                  "min": 0, "max": 1}},
+       "prp_statistics": {
+         "type": {"key": "string", "value": "integer",
+                  "min": 0, "max": "unlimited"},
+         "ephemeral": true},
        "other_config": {
          "type": {"key": "string", "value": "string",
                   "min": 0, "max": "unlimited"}},
